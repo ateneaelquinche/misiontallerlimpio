@@ -1,0 +1,634 @@
+
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>Misión Taller Limpio</title>
+<style>
+  *{box-sizing:border-box}
+  body{
+    margin:0;background:#eceff1;font-family:Arial,Helvetica,sans-serif;
+    min-height:100vh;display:flex;align-items:center;justify-content:center;padding:16px;color:#111;
+  }
+  #gameBox{
+    width:min(980px,100%);background:#fff;border:2px solid #cfd8dc;border-radius:18px;
+    overflow:hidden;box-shadow:0 16px 35px rgba(0,0,0,.08);position:relative;
+  }
+  canvas{display:block;width:100%;height:auto;aspect-ratio:16/6;background:#f7f7f7}
+  .overlay{
+    position:absolute;inset:0;background:rgba(255,255,255,.94);
+    display:flex;align-items:center;justify-content:center;padding:20px;z-index:5;
+  }
+  .hidden{display:none}
+  .card{
+    width:min(700px,95%);background:#fff;border:1px solid #d8dee3;border-radius:22px;
+    padding:24px;box-shadow:0 12px 28px rgba(0,0,0,.08);text-align:center;
+  }
+  h1,h2{margin:0 0 10px}
+  p{margin:0 0 12px;line-height:1.45}
+  .small{font-size:14px;color:#5f6b75}
+  .btns{display:flex;gap:10px;justify-content:center;flex-wrap:wrap;margin-top:8px}
+  button{
+    border:none;border-radius:12px;padding:12px 18px;background:#111;color:#fff;
+    font-weight:700;cursor:pointer;font-size:15px;
+  }
+  button.alt{background:#2f3b45}
+  button.good{background:#1f2937}
+  button.bad{background:#4b5563}
+  .answers{display:grid;gap:10px;margin-top:14px}
+  .hud{
+    position:absolute;left:12px;right:12px;top:10px;display:flex;justify-content:space-between;
+    gap:10px;z-index:3;font-weight:700;font-size:14px;flex-wrap:wrap;
+  }
+  .pill{
+    background:rgba(255,255,255,.9);border:1px solid #d6dce2;border-radius:999px;padding:8px 12px;
+  }
+  .mobile{
+    position:absolute;right:14px;bottom:14px;z-index:4;display:none;
+  }
+  .jump{
+    width:86px;height:86px;border-radius:50%;background:#111;color:#fff;font-size:18px;
+    border:3px solid #fff;
+  }
+  @media (max-width:900px){.mobile{display:block}}
+</style>
+</head>
+<body>
+<div id="gameBox">
+  <div class="hud">
+    <div class="pill" id="hudLevel">Nivel 1</div>
+    <div class="pill" id="hudGoal">Saltos: 0/0</div>
+    <div class="pill" id="hudStatus">En espera</div>
+  </div>
+
+  <canvas id="game" width="960" height="360"></canvas>
+
+  <div class="overlay" id="startScreen">
+    <div class="card">
+      <h1>Misión Taller Limpio</h1>
+      <p><strong>Autores de la investigación:</strong> Anderson Paúl Caiza Guevara y Alexis Gilberto Vega Baloy</p>
+      <p>Ayuda al mecánico a superar cada misión. Salta los obstáculos, completa la meta del nivel y responde la pregunta para avanzar.</p>
+      <p class="small">Controles: barra espaciadora, flecha arriba, clic en el juego o botón táctil.</p>
+      <div class="btns">
+        <button id="playBtn">Jugar</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="overlay hidden" id="messageScreen">
+    <div class="card">
+      <h2 id="messageTitle"></h2>
+      <p id="messageText"></p>
+      <p class="small" id="messageHint"></p>
+      <div class="btns">
+        <button class="alt" id="messageBtn">Continuar</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="overlay hidden" id="questionScreen">
+    <div class="card">
+      <h2 id="questionTitle">Pregunta</h2>
+      <p id="questionText"></p>
+      <div class="answers" id="answers"></div>
+      <p class="small" id="questionFeedback"></p>
+    </div>
+  </div>
+
+  <div class="mobile">
+    <button class="jump" id="jumpBtn">SALTAR</button>
+  </div>
+</div>
+
+<script>
+(() => {
+  const canvas = document.getElementById("game");
+  const ctx = canvas.getContext("2d");
+
+  const startScreen = document.getElementById("startScreen");
+  const messageScreen = document.getElementById("messageScreen");
+  const questionScreen = document.getElementById("questionScreen");
+  const messageTitle = document.getElementById("messageTitle");
+  const messageText = document.getElementById("messageText");
+  const messageHint = document.getElementById("messageHint");
+  const messageBtn = document.getElementById("messageBtn");
+  const questionTitle = document.getElementById("questionTitle");
+  const questionText = document.getElementById("questionText");
+  const answers = document.getElementById("answers");
+  const questionFeedback = document.getElementById("questionFeedback");
+  const hudLevel = document.getElementById("hudLevel");
+  const hudGoal = document.getElementById("hudGoal");
+  const hudStatus = document.getElementById("hudStatus");
+
+  let audioCtx = null;
+  function beep(freq=440,dur=.08,type='square',gain=.018){
+    try{
+      if(!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      if(audioCtx.state === 'suspended') audioCtx.resume();
+      const t = audioCtx.currentTime;
+      const osc = audioCtx.createOscillator();
+      const g = audioCtx.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(freq,t);
+      g.gain.setValueAtTime(gain,t);
+      g.gain.exponentialRampToValueAtTime(0.0001,t+dur);
+      osc.connect(g); g.connect(audioCtx.destination);
+      osc.start(t); osc.stop(t+dur);
+    }catch(e){}
+  }
+
+  const levels = [
+    {
+      name: "Misión 1: El problema",
+      intro: "En el taller se observan residuos peligrosos mal gestionados. Detectar el problema es el primer paso.",
+      close: "Se confirmó un problema ambiental real: el manejo de residuos no siempre es adecuado.",
+      jumpsTarget: 6,
+      spawnMs: 1500,
+      obstacleMode: "barrels",
+      spawnMin: 1250,
+      spawnMax: 1700,
+      question: {
+        text: "¿Qué problema se observa en este taller?",
+        options: [
+          "Buen manejo de residuos peligrosos",
+          "Manejo inadecuado de residuos peligrosos",
+          "Control ambiental totalmente eficaz"
+        ],
+        correct: 1
+      }
+    },
+    {
+      name: "Misión 2: Conocimiento ambiental",
+      intro: "Ahora el reto es comprender si el nivel de conocimiento ambiental del personal influye en las prácticas que se realizan dentro del taller.",
+      close: "Se identifica que el conocimiento ambiental del personal podría estar relacionado con la forma en que se gestionan los residuos dentro del taller.",
+      jumpsTarget: 9,
+      spawnMs: 1000,
+      obstacleMode: "bushes",
+      spawnMin: 900,
+      spawnMax: 1250,
+      question: {
+        text: "¿Qué factor podría estar influyendo en el manejo inadecuado de los residuos?",
+        options: [
+          "Conocimiento ambiental del personal",
+          "El tamaño del taller",
+          "La cantidad de clientes atendidos"
+        ],
+        correct: 0
+      }
+    },
+    {
+      name: "Misión 3: Relación entre variables",
+      intro: "En este punto, el desafío es analizar cómo se relacionan el conocimiento ambiental del personal y las prácticas de manejo de residuos dentro del taller.",
+      close: "Se establece el eje central del estudio: comprender la relación entre el conocimiento ambiental y las prácticas de manejo de residuos en el taller..",
+      jumpsTarget: 12,
+      spawnMs: 750,
+      obstacleMode: "mixed",
+      spawnMin: 760,
+      spawnMax: 1000,
+      question: {
+        text: "¿Qué busca analizar este estudio?",
+        options: [
+          "La velocidad de trabajo en los talleres automotrices",
+          "La relación entre conocimiento ambiental y prácticas de manejo de residuos",
+          "La cantidad de residuos generados en el taller"
+        ],
+        correct: 1
+      }
+    },
+    {
+      name: "Misión 4: Importancia del estudio",
+      intro: "Último desafío. Hay que demostrar por qué esta investigación importa en el contexto del taller.",
+      close: "Misión cumplida: el estudio aporta bases para mejorar prácticas y formación ambiental.",
+      jumpsTarget: 16,
+      spawnMs: 500,
+      obstacleMode: "all",
+      spawnMin: 820,
+      spawnMax: 1250,
+      question: {
+        text: "¿Por qué es importante este estudio?",
+        options: [
+          "Porque orienta mejoras ambientales y formativas",
+          "Porque cambia la estructura del taller automáticamente",
+          "Porque elimina todos los residuos por sí solo"
+        ],
+        correct: 0
+      }
+    }
+  ];
+
+  const state = {
+    width: canvas.width,
+    height: canvas.height,
+    groundY: 285,
+    phase: "start",
+    levelIndex: 0,
+    jumpsDone: 0,
+    nextSpawnAt: 0,
+    obstacleAlt: false,
+    lastTime: 0,
+    obstacles: [],
+    particles: [],
+    player: {
+      x: 90, y: 0, w: 48, h: 62,
+      vy: 0, gravity: 0.88, jumpPower: -16.5, onGround: true
+    }
+  };
+
+  function currentLevel(){ return levels[state.levelIndex]; }
+  function rand(min, max){ return Math.random() * (max - min) + min; }
+
+  function resetPlayer(){
+    state.player.y = state.groundY - state.player.h;
+    state.player.vy = 0;
+    state.player.onGround = true;
+  }
+
+  function resetLevel(keepPhase=false){
+    state.jumpsDone = 0;
+    state.obstacles = [];
+    state.particles = [];
+    scheduleNextSpawn(performance.now(), true);
+    state.obstacleAlt = false;
+    resetPlayer();
+    if(!keepPhase) state.phase = "intro";
+    updateHud();
+  }
+
+  function updateHud(){
+    const lvl = currentLevel();
+    hudLevel.textContent = `Nivel ${state.levelIndex + 1}`;
+    hudGoal.textContent = `Saltos: ${state.jumpsDone}/${lvl.jumpsTarget}`;
+    const labels = {start:"En espera", intro:"Introducción", play:"En carrera", question:"Pregunta", close:"Cierre", end:"Final"};
+    hudStatus.textContent = labels[state.phase] || "";
+  }
+
+  function showMessage(title, text, hint, buttonText="Continuar"){
+    messageTitle.textContent = title;
+    messageText.textContent = text;
+    messageHint.textContent = hint || "";
+    messageBtn.textContent = buttonText;
+    messageScreen.classList.remove("hidden");
+  }
+
+  function hideMessage(){ messageScreen.classList.add("hidden"); }
+  function hideQuestion(){ questionScreen.classList.add("hidden"); }
+
+  function startExperience(){
+    startScreen.classList.add("hidden");
+    state.levelIndex = 0;
+    resetLevel();
+    openIntro();
+  }
+
+  function openIntro(){
+    state.phase = "intro";
+    updateHud();
+    const lvl = currentLevel();
+    showMessage(lvl.name, lvl.intro, "Presiona el botón para preparar la misión y luego inicia con espacio o clic.", "Preparar misión");
+    messageBtn.onclick = () => {
+      hideMessage();
+      state.phase = "play";
+      scheduleNextSpawn(performance.now(), true);
+      updateHud();
+    };
+  }
+
+  function openClose(){
+    state.phase = "close";
+    updateHud();
+    const lvl = currentLevel();
+    showMessage("Nivel superado", lvl.close, state.levelIndex < levels.length - 1 ? "Presiona continuar para pasar al siguiente nivel." : "Presiona continuar para ver el cierre final.", "Continuar");
+    messageBtn.onclick = () => {
+      hideMessage();
+      if(state.levelIndex < levels.length - 1){
+        state.levelIndex += 1;
+        resetLevel();
+        openIntro();
+      } else {
+        state.phase = "end";
+        updateHud();
+        showMessage("Misión completada", "La esencia del estudio quedó desbloqueada: comprender la relación entre conocimiento ambiental y cumplimiento de prácticas permite orientar mejoras en los talleres automotrices.", "Puedes reiniciar la experiencia.", "Jugar de nuevo");
+        messageBtn.onclick = () => {
+          hideMessage();
+          startExperience();
+        };
+      }
+    };
+  }
+
+  function openQuestion(){
+    state.phase = "question";
+    updateHud();
+    const q = currentLevel().question;
+    questionTitle.textContent = `Pregunta del nivel ${state.levelIndex + 1}`;
+    questionText.textContent = q.text;
+    questionFeedback.textContent = "";
+    answers.innerHTML = "";
+    q.options.forEach((opt, idx) => {
+      const btn = document.createElement("button");
+      btn.textContent = opt;
+      btn.onclick = () => {
+        if(idx === q.correct){
+          btn.className = "good";
+          questionFeedback.textContent = "Respuesta correcta. Nivel superado.";
+          beep(760,.08,'triangle',.026);
+          setTimeout(() => { hideQuestion(); openClose(); }, 500);
+        } else {
+          btn.className = "bad";
+          questionFeedback.textContent = "No es la respuesta correcta. Intenta otra vez.";
+          beep(180,.12,'sawtooth',.024);
+        }
+      };
+      answers.appendChild(btn);
+    });
+    questionScreen.classList.remove("hidden");
+  }
+
+  function registerJump(){
+    if(state.phase !== "play") return;
+    if(state.player.onGround){
+      state.player.vy = state.player.jumpPower;
+      state.player.onGround = false;
+      state.jumpsDone += 1;
+      updateHud();
+      beep(330,.06,'square',.018);
+      for(let i=0;i<8;i++){
+        state.particles.push({
+          x: state.player.x + 12 + Math.random()*16,
+          y: state.groundY - 4,
+          vx: -Math.random()*1.4,
+          vy: -Math.random()*1.7,
+          life: 18 + Math.random()*6
+        });
+      }
+      if(state.jumpsDone >= currentLevel().jumpsTarget){
+        state.phase = "question";
+        updateHud();
+        setTimeout(openQuestion, 300);
+      }
+    }
+  }
+
+  function obstacleSpec(){
+    const mode = currentLevel().obstacleMode;
+    if(mode === "barrels") return {type: state.obstacleAlt ? "barrelBig" : "barrelMid"};
+    if(mode === "bushes") return {type: state.obstacleAlt ? "bushTall" : "bushLow"};
+    if(mode === "mixed") return {type: state.obstacleAlt ? "bushTall" : "barrelMid"};
+    const pool = ["barrelBig","bushLow","car"];
+    return {type: pool[state.jumpsDone % 3]};
+  }
+
+  function createObstacle(type){
+    const base = {x: state.width + 20, passed:false};
+    if(type === "barrelMid") return {...base, type, y: state.groundY - 42, w: 34, h: 42};
+    if(type === "barrelBig") return {...base, type, y: state.groundY - 56, w: 42, h: 56};
+    if(type === "bushLow") return {...base, type, y: state.groundY - 30, w: 44, h: 30};
+    if(type === "bushTall") return {...base, type, y: state.groundY - 42, w: 48, h: 42};
+    return {...base, type:"car", y: state.groundY - 34, w: 82, h: 34};
+  }
+
+  function scheduleNextSpawn(now, initial=false){
+    const lvl = currentLevel();
+    let delay = initial ? Math.max(950, lvl.spawnMin) : rand(lvl.spawnMin, lvl.spawnMax);
+    if(state.levelIndex === 3){
+      delay += rand(120, 220); // último nivel más respirable
+    }
+    state.nextSpawnAt = now + delay;
+  }
+
+  function spawnObstacle(now){
+    const spec = obstacleSpec();
+    const obstacle = createObstacle(spec.type);
+
+    const last = state.obstacles[state.obstacles.length - 1];
+    if(last){
+      const minGapPx = state.levelIndex === 3 ? 230 : 170;
+      const desiredX = last.x + last.w + minGapPx;
+      obstacle.x = Math.max(obstacle.x, desiredX);
+    }
+
+    state.obstacles.push(obstacle);
+    state.obstacleAlt = !state.obstacleAlt;
+    scheduleNextSpawn(now, false);
+  }
+
+  function collide(a,b){
+    return a.x + 6 < b.x + b.w && a.x + a.w - 6 > b.x && a.y + 4 < b.y + b.h && a.y + a.h > b.y;
+  }
+
+  function restartCurrentLevel(){
+    state.phase = "intro";
+    updateHud();
+    resetLevel(true);
+    showMessage("Intentémoslo de nuevo", "Hubo una colisión. Reiniciaremos el nivel actual para continuar la misión.", "Presiona continuar para volver a la introducción del nivel.", "Continuar");
+    messageBtn.onclick = () => {
+      hideMessage();
+      resetLevel();
+      openIntro();
+    };
+  }
+
+  function update(now){
+    if(state.phase !== "play") return;
+
+    if(now >= state.nextSpawnAt && state.jumpsDone < currentLevel().jumpsTarget){
+      spawnObstacle(now);
+    }
+
+    state.player.vy += state.player.gravity;
+    state.player.y += state.player.vy;
+    if(state.player.y >= state.groundY - state.player.h){
+      state.player.y = state.groundY - state.player.h;
+      state.player.vy = 0;
+      state.player.onGround = true;
+    }
+
+    const speed = state.levelIndex === 3 ? 5.6 : 6.0;
+    for(let i=state.obstacles.length-1;i>=0;i--){
+      const o = state.obstacles[i];
+      o.x -= speed;
+      if(collide(state.player, o)){
+        beep(150,.14,'sawtooth',.028);
+        restartCurrentLevel();
+        return;
+      }
+      if(o.x + o.w < -20) state.obstacles.splice(i,1);
+    }
+
+    for(let i=state.particles.length-1;i>=0;i--){
+      const p = state.particles[i];
+      p.x += p.vx; p.y += p.vy; p.vy += 0.08; p.life -= 1;
+      if(p.life <= 0) state.particles.splice(i,1);
+    }
+  }
+
+  function drawBackground(){
+    ctx.clearRect(0,0,state.width,state.height);
+
+    const grad = ctx.createLinearGradient(0,0,0,state.height);
+    grad.addColorStop(0, "#ffffff");
+    grad.addColorStop(1, "#f1f3f4");
+    ctx.fillStyle = grad;
+    ctx.fillRect(0,0,state.width,state.height);
+
+    ctx.fillStyle = "#eceff1";
+    ctx.fillRect(0,state.groundY,state.width,state.height-state.groundY);
+
+    ctx.strokeStyle = "#333";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(0,state.groundY+1);
+    ctx.lineTo(state.width,state.groundY+1);
+    ctx.stroke();
+
+    ctx.fillStyle = "#777";
+    for(let x=0;x<state.width;x+=32){
+      ctx.fillRect(x, state.groundY+14, 18, 3);
+    }
+
+    // fondo monocromático tipo taller
+    ctx.fillStyle = "#d9dee2";
+    ctx.fillRect(565, 118, 265, 122);
+    ctx.fillStyle = "#bcc5cc";
+    ctx.fillRect(588, 140, 98, 72);
+    ctx.fillRect(707, 140, 98, 72);
+    ctx.fillStyle = "#7b8791";
+    ctx.fillRect(640, 110, 18, 112);
+    ctx.fillRect(676, 110, 18, 112);
+    ctx.fillStyle = "#3f4950";
+    ctx.fillRect(618, 198, 74, 18);
+    ctx.fillRect(632, 184, 36, 14);
+
+    ctx.fillStyle = "#c9d1d7";
+    ctx.beginPath();
+    ctx.arc(128, 86, 24, 0, Math.PI*2);
+    ctx.arc(148, 76, 18, 0, Math.PI*2);
+    ctx.arc(170, 86, 24, 0, Math.PI*2);
+    ctx.fill();
+
+    ctx.fillStyle = "#444";
+    ctx.fillRect(95, 112, 10, 90);
+    ctx.fillRect(105, 112, 64, 36);
+    ctx.fillStyle = "#fff";
+    ctx.font = "bold 14px Arial";
+    ctx.fillText("TALLER", 114, 136);
+  }
+
+  function drawMechanic(){
+    const p = state.player;
+    ctx.save();
+    ctx.translate(p.x, p.y);
+
+    ctx.fillStyle = "rgba(0,0,0,.10)";
+    ctx.beginPath();
+    ctx.ellipse(22, p.h+6, 18, 6, 0, 0, Math.PI*2);
+    ctx.fill();
+
+    ctx.fillStyle = "#6b7280";
+    ctx.fillRect(10, 18, 24, 26);
+
+    ctx.fillStyle = "#d1d5db";
+    ctx.beginPath();
+    ctx.arc(22, 12, 10, 0, Math.PI*2);
+    ctx.fill();
+
+    ctx.fillStyle = "#4b5563";
+    ctx.beginPath();
+    ctx.arc(22, 10, 11, Math.PI, Math.PI*2);
+    ctx.fill();
+    ctx.fillRect(20, 9, 12, 3);
+
+    ctx.strokeStyle = "#374151";
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.moveTo(10, 24); ctx.lineTo(3, 28);
+    ctx.moveTo(34, 24); ctx.lineTo(40, 28);
+    ctx.stroke();
+
+    ctx.strokeStyle = "#111827";
+    ctx.beginPath();
+    ctx.moveTo(16, 44); ctx.lineTo(12, 58);
+    ctx.moveTo(28, 44); ctx.lineTo(31, 58);
+    ctx.stroke();
+
+    ctx.restore();
+  }
+
+  function drawObstacle(o){
+    ctx.save();
+    ctx.strokeStyle = "#222";
+    ctx.lineWidth = 2;
+
+    if(o.type.startsWith("barrel")){
+      ctx.fillStyle = o.type === "barrelBig" ? "#444" : "#666";
+      ctx.fillRect(o.x, o.y, o.w, o.h);
+      ctx.fillStyle = "#d1d5db";
+      ctx.fillRect(o.x, o.y+6, o.w, 5);
+      ctx.fillRect(o.x, o.y+o.h-11, o.w, 5);
+      ctx.strokeRect(o.x, o.y, o.w, o.h);
+    } else if(o.type.startsWith("bush")){
+      ctx.fillStyle = o.type === "bushTall" ? "#555" : "#777";
+      ctx.beginPath();
+      ctx.arc(o.x+12, o.y+18, 14, 0, Math.PI*2);
+      ctx.arc(o.x+26, o.y+12, 16, 0, Math.PI*2);
+      ctx.arc(o.x+38, o.y+18, 14, 0, Math.PI*2);
+      ctx.fill();
+      ctx.stroke();
+    } else {
+      ctx.fillStyle = "#555";
+      ctx.fillRect(o.x, o.y+10, o.w, 18);
+      ctx.fillRect(o.x+14, o.y, 30, 14);
+      ctx.strokeRect(o.x, o.y+10, o.w, 18);
+      ctx.strokeRect(o.x+14, o.y, 30, 14);
+      ctx.fillStyle = "#111";
+      ctx.beginPath();
+      ctx.arc(o.x+18, o.y+30, 7, 0, Math.PI*2);
+      ctx.arc(o.x+64, o.y+30, 7, 0, Math.PI*2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  function drawParticles(){
+    ctx.fillStyle = "#777";
+    for(const p of state.particles){
+      ctx.globalAlpha = Math.max(0, p.life/24);
+      ctx.fillRect(p.x,p.y,3,3);
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  function render(){
+    drawBackground();
+    for(const o of state.obstacles) drawObstacle(o);
+    drawMechanic();
+    drawParticles();
+  }
+
+  function loop(now){
+    state.lastTime = now;
+    update(now);
+    render();
+    requestAnimationFrame(loop);
+  }
+
+  function onJumpInput(e){
+    if(e) e.preventDefault();
+    if(state.phase === "play") registerJump();
+  }
+
+  document.getElementById("playBtn").addEventListener("click", startExperience);
+  document.getElementById("jumpBtn").addEventListener("pointerdown", onJumpInput);
+  canvas.addEventListener("pointerdown", onJumpInput);
+  document.addEventListener("keydown", (e) => {
+    if(["Space","ArrowUp","KeyW"].includes(e.code)) onJumpInput(e);
+  });
+
+  updateHud();
+  render();
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>
